@@ -1,0 +1,198 @@
+{
+ "name": "Lead qualification",
+ "nodes": [
+  {
+   "id": "Lead-form",
+   "name": "Lead form",
+   "type": "n8n-nodes-base.formTrigger",
+   "typeVersion": 2.2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "formTitle": "Tell us about your project",
+    "formFields": {
+     "values": [
+      {
+       "fieldLabel": "Name",
+       "fieldType": "text",
+       "requiredField": true
+      },
+      {
+       "fieldLabel": "Email",
+       "fieldType": "email",
+       "requiredField": true
+      },
+      {
+       "fieldLabel": "Message",
+       "fieldType": "textarea",
+       "requiredField": true
+      }
+     ]
+    },
+    "options": {}
+   },
+   "webhookId": "lead-form-demo"
+  },
+  {
+   "id": "Ask-AI",
+   "name": "Ask AI",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    260,
+    0
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "http://host.docker.internal:11434/api/generate",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ model: 'qwen2.5vl:3b', stream: false, format: 'json', prompt: 'Read this customer enquiry. Reply only with JSON with the keys need (short summary), timeline, budget. Use null if not stated. Do not guess. Enquiry: ' + $json.Message }) }}",
+    "options": {
+     "timeout": 300000
+    }
+   },
+   "retryOnFail": true,
+   "maxTries": 2
+  },
+  {
+   "id": "Score-lead",
+   "name": "Score lead",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    520,
+    0
+   ],
+   "parameters": {
+    "jsCode": "const q = $('Lead form').first().json;\nlet a = null;\ntry { a = JSON.parse($input.first().json.response); } catch (e) {}\nconst clean = v => { const s = String(v ?? '').trim(); return !s || /^(null|none|unknown|not stated)$/i.test(s) ? '' : s; };\nconst need = clean(a && a.need), timeline = clean(a && a.timeline), budget = clean(a && a.budget);\nconst urgent = /urgent|asap|today|tomorrow|week|days/i.test(timeline);\nlet priority = 'Normal', reason = 'No urgency or budget stated';\nif (!a || !need) { priority = 'Review'; reason = 'AI could not identify the need'; }\nelse if (urgent || budget) { priority = 'High'; reason = urgent ? 'Short timeline' : 'Budget stated'; }\nreturn [{ json: { Date: new Date().toISOString().slice(0, 10), Name: q.Name, Email: q.Email, Need: need || 'Not stated',\n  Timeline: timeline || 'Not stated', Budget: budget || 'Not stated', Priority: priority, Reason: reason } }];"
+   }
+  },
+  {
+   "id": "Save-lead",
+   "name": "Save lead",
+   "type": "n8n-nodes-base.googleSheets",
+   "typeVersion": 4.5,
+   "position": [
+    780,
+    0
+   ],
+   "parameters": {
+    "authentication": "serviceAccount",
+    "documentId": {
+     "__rl": true,
+     "mode": "url",
+     "value": ""
+    },
+    "sheetName": {
+     "__rl": true,
+     "mode": "list",
+     "value": ""
+    },
+    "options": {},
+    "operation": "append",
+    "columns": {
+     "mappingMode": "autoMapInputData",
+     "matchingColumns": [],
+     "value": {},
+     "schema": []
+    }
+   }
+  },
+  {
+   "id": "Only-high-priority",
+   "name": "Only high priority",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1040,
+    0
+   ],
+   "parameters": {
+    "jsCode": "const l = $('Score lead').first().json;\nreturn l.Priority === 'High' ? [{ json: l }] : [];"
+   }
+  },
+  {
+   "id": "Alert-me",
+   "name": "Alert me",
+   "type": "n8n-nodes-base.emailSend",
+   "typeVersion": 2.1,
+   "position": [
+    1300,
+    0
+   ],
+   "parameters": {
+    "fromEmail": "",
+    "toEmail": "",
+    "subject": "=High priority lead: {{ $json.Name }}",
+    "emailFormat": "text",
+    "text": "=Need: {{ $json.Need }}\nTimeline: {{ $json.Timeline }}\nBudget: {{ $json.Budget }}\nReason: {{ $json.Reason }}",
+    "options": {
+     "appendAttribution": false
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Lead form": {
+   "main": [
+    [
+     {
+      "node": "Ask AI",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Ask AI": {
+   "main": [
+    [
+     {
+      "node": "Score lead",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Score lead": {
+   "main": [
+    [
+     {
+      "node": "Save lead",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Save lead": {
+   "main": [
+    [
+     {
+      "node": "Only high priority",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Only high priority": {
+   "main": [
+    [
+     {
+      "node": "Alert me",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ }
+}
