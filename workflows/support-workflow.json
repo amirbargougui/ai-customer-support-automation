@@ -1,0 +1,275 @@
+{
+ "name": "Customer support",
+ "nodes": [
+  {
+   "id": "Question-form",
+   "name": "Question form",
+   "type": "n8n-nodes-base.formTrigger",
+   "typeVersion": 2.2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "formTitle": "Ask our support",
+    "formFields": {
+     "values": [
+      {
+       "fieldLabel": "Email",
+       "fieldType": "email",
+       "requiredField": true
+      },
+      {
+       "fieldLabel": "Question",
+       "fieldType": "textarea",
+       "requiredField": true
+      }
+     ]
+    },
+    "options": {}
+   },
+   "webhookId": "support-form-demo"
+  },
+  {
+   "id": "Read-FAQ",
+   "name": "Read FAQ",
+   "type": "n8n-nodes-base.googleSheets",
+   "typeVersion": 4.5,
+   "position": [
+    240,
+    0
+   ],
+   "parameters": {
+    "authentication": "serviceAccount",
+    "documentId": {
+     "__rl": true,
+     "mode": "url",
+     "value": ""
+    },
+    "sheetName": {
+     "__rl": true,
+     "mode": "list",
+     "value": ""
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "Build-prompt",
+   "name": "Build prompt",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    480,
+    0
+   ],
+   "parameters": {
+    "jsCode": "const q = $('Question form').first().json;\nconst faq = $input.all().map(i => i.json).filter(f => f.Question && f.Answer);\nconst list = faq.map((f, n) => (n + 1) + '. ' + f.Question).join('\\n');\nconst prompt = 'Approved FAQ questions:\\n' + list + '\\n\\nCustomer message: ' + q.Question + '\\n\\nWhich FAQ question asks the same thing? Reply only as JSON: {\"number\": n}. If none clearly matches, reply {\"number\": 0}.';\nreturn [{ json: { prompt, faq } }];"
+   }
+  },
+  {
+   "id": "Ask-AI",
+   "name": "Ask AI",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    720,
+    0
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "http://host.docker.internal:11434/api/generate",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ model: 'qwen2.5vl:3b', stream: false, format: 'json', prompt: $json.prompt }) }}",
+    "options": {
+     "timeout": 300000
+    }
+   }
+  },
+  {
+   "id": "Decide",
+   "name": "Decide",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    960,
+    0
+   ],
+   "parameters": {
+    "jsCode": "const q = $('Question form').first().json;\nconst faq = $('Build prompt').first().json.faq;\nlet n = 0;\ntry { n = Number(JSON.parse($input.first().json.response).number); } catch (e) {}\nconst sensitive = /refund|complain|cancel|human|angry|broken/i.test(q.Question);\nconst match = !sensitive && faq[n - 1];\nreturn [{ json: { Date: new Date().toISOString().slice(0, 10), Email: q.Email, Question: q.Question,\n  Status: match ? 'Answered' : 'Escalated',\n  Reply: match ? match.Answer : 'Thank you. A team member will reply to you personally.' } }];"
+   }
+  },
+  {
+   "id": "Save-ticket",
+   "name": "Save ticket",
+   "type": "n8n-nodes-base.googleSheets",
+   "typeVersion": 4.5,
+   "position": [
+    1200,
+    0
+   ],
+   "parameters": {
+    "authentication": "serviceAccount",
+    "documentId": {
+     "__rl": true,
+     "mode": "url",
+     "value": ""
+    },
+    "sheetName": {
+     "__rl": true,
+     "mode": "list",
+     "value": ""
+    },
+    "options": {},
+    "operation": "append",
+    "columns": {
+     "mappingMode": "autoMapInputData",
+     "matchingColumns": [],
+     "value": {},
+     "schema": []
+    }
+   }
+  },
+  {
+   "id": "Send-reply",
+   "name": "Send reply",
+   "type": "n8n-nodes-base.emailSend",
+   "typeVersion": 2.1,
+   "position": [
+    1440,
+    0
+   ],
+   "parameters": {
+    "fromEmail": "",
+    "toEmail": "={{ $('Decide').first().json.Email }}",
+    "subject": "Your support question",
+    "emailFormat": "text",
+    "text": "={{ $('Decide').first().json.Reply }}",
+    "options": {
+     "appendAttribution": false
+    }
+   }
+  },
+  {
+   "id": "Only-escalated",
+   "name": "Only escalated",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1440,
+    220
+   ],
+   "parameters": {
+    "jsCode": "const t = $('Decide').first().json;\nreturn t.Status === 'Escalated' ? [{ json: t }] : [];"
+   }
+  },
+  {
+   "id": "Alert-team",
+   "name": "Alert team",
+   "type": "n8n-nodes-base.emailSend",
+   "typeVersion": 2.1,
+   "position": [
+    1680,
+    220
+   ],
+   "parameters": {
+    "fromEmail": "",
+    "toEmail": "",
+    "subject": "Support request needs a human",
+    "emailFormat": "text",
+    "text": "=From: {{ $json.Email }}\n\n{{ $json.Question }}",
+    "options": {
+     "appendAttribution": false
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Question form": {
+   "main": [
+    [
+     {
+      "node": "Read FAQ",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Read FAQ": {
+   "main": [
+    [
+     {
+      "node": "Build prompt",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Build prompt": {
+   "main": [
+    [
+     {
+      "node": "Ask AI",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Ask AI": {
+   "main": [
+    [
+     {
+      "node": "Decide",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Decide": {
+   "main": [
+    [
+     {
+      "node": "Save ticket",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Save ticket": {
+   "main": [
+    [
+     {
+      "node": "Send reply",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Only escalated",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Only escalated": {
+   "main": [
+    [
+     {
+      "node": "Alert team",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ }
+}
