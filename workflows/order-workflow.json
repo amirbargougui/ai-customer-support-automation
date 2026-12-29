@@ -1,0 +1,172 @@
+{
+ "name": "Order automation",
+ "nodes": [
+  {
+   "id": "Order-form",
+   "name": "Order form",
+   "type": "n8n-nodes-base.formTrigger",
+   "typeVersion": 2.2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "formTitle": "New order",
+    "formFields": {
+     "values": [
+      {
+       "fieldLabel": "Name",
+       "fieldType": "text",
+       "requiredField": true
+      },
+      {
+       "fieldLabel": "Email",
+       "fieldType": "email",
+       "requiredField": true
+      },
+      {
+       "fieldLabel": "Product",
+       "fieldType": "text",
+       "requiredField": true
+      },
+      {
+       "fieldLabel": "Quantity",
+       "fieldType": "number",
+       "requiredField": true
+      }
+     ]
+    },
+    "options": {}
+   },
+   "webhookId": "order-form-demo"
+  },
+  {
+   "id": "Check-order",
+   "name": "Check order",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    260,
+    0
+   ],
+   "parameters": {
+    "jsCode": "const i = $input.first().json;\nconst name = String(i.Name || '').trim(), email = String(i.Email || '').trim().toLowerCase();\nconst product = String(i.Product || '').trim(), qty = Number(i.Quantity);\nconst problems = [];\nif (!name) problems.push('No name');\nif (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email)) problems.push('Bad email');\nif (!product) problems.push('No product');\nif (!Number.isInteger(qty) || qty < 1) problems.push('Bad quantity');\nconst key = [email, product.toLowerCase(), qty, new Date().toISOString().slice(0,10)].join('|');\nlet h = 0; for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0;\nreturn [{ json: { Key: key, OrderID: 'ORD-' + h.toString(36).toUpperCase(), Name: name, Email: email, Product: product, Quantity: i.Quantity,\n  Status: problems.length ? 'Needs review' : 'New', Reason: problems.join(', ') } }];"
+   }
+  },
+  {
+   "id": "Save-order",
+   "name": "Save order",
+   "type": "n8n-nodes-base.googleSheets",
+   "typeVersion": 4.5,
+   "position": [
+    520,
+    0
+   ],
+   "parameters": {
+    "authentication": "serviceAccount",
+    "operation": "appendOrUpdate",
+    "documentId": {
+     "__rl": true,
+     "mode": "url",
+     "value": ""
+    },
+    "sheetName": {
+     "__rl": true,
+     "mode": "list",
+     "value": ""
+    },
+    "columns": {
+     "mappingMode": "autoMapInputData",
+     "matchingColumns": [
+      "Key"
+     ],
+     "value": {},
+     "schema": []
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "Only-valid-orders",
+   "name": "Only valid orders",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    780,
+    0
+   ],
+   "parameters": {
+    "jsCode": "const o = $('Check order').first().json;\nreturn o.Status === 'New' ? [{ json: o }] : [];"
+   }
+  },
+  {
+   "id": "Send-confirmation",
+   "name": "Send confirmation",
+   "type": "n8n-nodes-base.emailSend",
+   "typeVersion": 2.1,
+   "position": [
+    1040,
+    0
+   ],
+   "parameters": {
+    "fromEmail": "",
+    "toEmail": "={{ $json.Email }}",
+    "subject": "=Order {{ $json.OrderID }} received",
+    "emailFormat": "text",
+    "text": "=Hello {{ $json.Name }},\n\nWe received your order: {{ $json.Quantity }} x {{ $json.Product }}.\nOrder number: {{ $json.OrderID }}\n\nThank you.",
+    "options": {
+     "appendAttribution": false
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Order form": {
+   "main": [
+    [
+     {
+      "node": "Check order",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Check order": {
+   "main": [
+    [
+     {
+      "node": "Save order",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Save order": {
+   "main": [
+    [
+     {
+      "node": "Only valid orders",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Only valid orders": {
+   "main": [
+    [
+     {
+      "node": "Send confirmation",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ }
+}
