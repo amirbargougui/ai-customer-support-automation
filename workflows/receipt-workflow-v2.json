@@ -1,0 +1,164 @@
+{
+ "name": "Receipt to Google Sheets",
+ "nodes": [
+  {
+   "id": "Upload-receipt",
+   "name": "Upload receipt",
+   "type": "n8n-nodes-base.formTrigger",
+   "typeVersion": 2.2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "formTitle": "Upload a receipt",
+    "formFields": {
+     "values": [
+      {
+       "fieldLabel": "Receipt",
+       "fieldType": "file",
+       "multipleFiles": false,
+       "acceptFileTypes": ".jpg,.jpeg,.png",
+       "requiredField": true
+      }
+     ]
+    },
+    "options": {}
+   },
+   "webhookId": "receipt-upload-demo"
+  },
+  {
+   "id": "Prepare-image",
+   "name": "Prepare image",
+   "type": "n8n-nodes-base.extractFromFile",
+   "typeVersion": 1,
+   "position": [
+    260,
+    0
+   ],
+   "parameters": {
+    "operation": "binaryToPropery",
+    "binaryPropertyName": "Receipt",
+    "options": {}
+   }
+  },
+  {
+   "id": "Read-with-AI",
+   "name": "Read with AI",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    520,
+    0
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "http://host.docker.internal:11434/api/generate",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ model: 'qwen2.5vl:3b', stream: false, format: 'json', images: [$json.data], prompt: 'Read this receipt or invoice. Reply only with JSON with the keys supplier, date (YYYY-MM-DD), subtotal, tax, total. Numbers must be plain numbers. Use null if you cannot read a value. Do not guess.' }) }}",
+    "options": {
+     "timeout": 300000
+    }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
+  },
+  {
+   "id": "Check-the-data",
+   "name": "Check the data",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    780,
+    0
+   ],
+   "parameters": {
+    "jsCode": "let d = {};\ntry { d = JSON.parse($input.first().json.response); } catch (e) {}\nconst num = v => (v === null || v === undefined || v === '' || isNaN(Number(v))) ? null : Number(v);\nconst subtotal = num(d.subtotal), tax = num(d.tax), total = num(d.total);\nconst problems = [];\nif (!d.supplier) problems.push('No supplier');\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(d.date || '')) problems.push('Bad date');\nif (total === null) problems.push('No total');\nif (subtotal === null || tax === null) problems.push('Cannot check total');\nelse if (total !== null && Math.abs(subtotal + tax - total) > 0.01) problems.push('Total does not match');\nconst ok = problems.length === 0;\nreturn [{ json: {\n  Key: ok ? [String(d.supplier).trim().toLowerCase(), d.date, total].join('|') : 'review-' + Date.now(),\n  Supplier: d.supplier || '', Date: d.date || '', Subtotal: subtotal ?? '', Tax: tax ?? '', Total: total ?? '',\n  Status: ok ? 'Ready' : 'Needs review', Reason: problems.join(', ')\n}}];"
+   }
+  },
+  {
+   "id": "Save-to-Google-Sheets",
+   "name": "Save to Google Sheets",
+   "type": "n8n-nodes-base.googleSheets",
+   "typeVersion": 4.5,
+   "position": [
+    1040,
+    0
+   ],
+   "parameters": {
+    "authentication": "serviceAccount",
+    "operation": "appendOrUpdate",
+    "documentId": {
+     "__rl": true,
+     "mode": "list",
+     "value": ""
+    },
+    "sheetName": {
+     "__rl": true,
+     "mode": "list",
+     "value": ""
+    },
+    "columns": {
+     "mappingMode": "autoMapInputData",
+     "matchingColumns": [
+      "Key"
+     ],
+     "value": {},
+     "schema": []
+    },
+    "options": {}
+   }
+  }
+ ],
+ "connections": {
+  "Upload receipt": {
+   "main": [
+    [
+     {
+      "node": "Prepare image",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Prepare image": {
+   "main": [
+    [
+     {
+      "node": "Read with AI",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Read with AI": {
+   "main": [
+    [
+     {
+      "node": "Check the data",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Check the data": {
+   "main": [
+    [
+     {
+      "node": "Save to Google Sheets",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ }
+}
